@@ -1,11 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  Bell,
   Captions,
   Home,
   Loader2,
   MessageSquare,
   Phone,
+  PhoneMissed,
   Settings,
   Shield,
   Users,
@@ -16,6 +18,12 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { CallProvider, useCall } from './contexts/CallContext';
 import { ChatProvider, useChat } from './contexts/ChatContext';
 import { useOnlineStatus } from './hooks/usePWAInstall';
+import { fetchPublicProfileByUid } from './services/firebase/DirectoryService';
+import {
+  getNotificationCapability,
+  requestNotificationPermission,
+} from './services/notifications/NotificationService';
+import { formatRelativeTime } from './utils/format';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { CallOverlay } from './components/CallOverlay';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -32,11 +40,76 @@ import { TabId } from './types';
 
 const AppShell: React.FC = () => {
   const { firebaseUser, authReady, loadingProfile, userAccount, publicProfile, isAdmin } = useAuth();
-  const { callError, clearCallError } = useCall();
-  const { totalUnreadCount } = useChat();
+  const {
+    callError,
+    clearCallError,
+    startCall,
+    unseenMissedCount,
+    latestMissedAlert,
+    dismissMissedAlert,
+    setMissedNotificationClickHandler,
+  } = useCall();
+  const { totalUnreadCount, openOrCreateConversation } = useChat();
   const isOnline = useOnlineStatus();
 
   const [activeTab, setActiveTab] = useState<TabId>('home');
+  const [notifPerm, setNotifPerm] = useState(() => getNotificationCapability().permission);
+  const [dismissedNotifBanner, setDismissedNotifBanner] = useState(() => {
+    try {
+      return window.localStorage.getItem('afx_dismiss_notif_banner') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleEnableCallPopups = async () => {
+    const result = await requestNotificationPermission();
+    setNotifPerm(result);
+  };
+
+  const handleDismissNotifBanner = () => {
+    setDismissedNotifBanner(true);
+    try {
+      window.localStorage.setItem('afx_dismiss_notif_banner', '1');
+    } catch {
+      // Ignore
+    }
+  };
+
+  useEffect(() => {
+    setMissedNotificationClickHandler(() => {
+      setActiveTab('calls');
+    });
+    return () => {
+      setMissedNotificationClickHandler(null);
+    };
+  }, [setMissedNotificationClickHandler]);
+
+  const handleMissedCallBack = async () => {
+    if (!latestMissedAlert) return;
+    const peerUid = latestMissedAlert.peerUid;
+    dismissMissedAlert();
+    const profile = await fetchPublicProfileByUid(peerUid);
+    if (profile) {
+      void startCall(profile);
+    }
+  };
+
+  const handleMissedCallMessage = async () => {
+    if (!latestMissedAlert) return;
+    const peerUid = latestMissedAlert.peerUid;
+    dismissMissedAlert();
+    const profile = await fetchPublicProfileByUid(peerUid);
+    if (profile) {
+      await openOrCreateConversation(profile);
+      setActiveTab('chats');
+    }
+  };
+
+  const handleMissedCallView = () => {
+    dismissMissedAlert();
+    setActiveTab('calls');
+  };
 
   if (!authReady || loadingProfile) {
     return (
@@ -70,7 +143,7 @@ const AppShell: React.FC = () => {
     { id: 'home', label: 'Home', icon: <Home className="w-5 h-5" /> },
     { id: 'chats', label: 'Chats', icon: <MessageSquare className="w-5 h-5" />, badge: totalUnreadCount },
     { id: 'contacts', label: 'Contacts', icon: <Users className="w-5 h-5" /> },
-    { id: 'calls', label: 'Calls', icon: <Phone className="w-5 h-5" /> },
+    { id: 'calls', label: 'Calls', icon: <Phone className="w-5 h-5" />, badge: unseenMissedCount },
     { id: 'transcript', label: 'Transcript', icon: <Captions className="w-5 h-5" /> },
     { id: 'settings', label: 'Settings', icon: <Settings className="w-5 h-5" /> },
   ];
@@ -204,6 +277,33 @@ const AppShell: React.FC = () => {
             </div>
           )}
 
+          {/* One-Tap Call Notification Popup Permission Banner */}
+          {notifPerm === 'default' && !dismissedNotifBanner && (
+            <div className="mb-4 rounded-xl bg-white dark:bg-[#111115] border border-zinc-200 dark:border-white/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Bell className="w-4 h-4 text-red-500 shrink-0" />
+                <p className="text-xs text-zinc-700 dark:text-zinc-300">
+                  Enable system notification popups to see calling alerts even when using another tab or app.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={() => void handleEnableCallPopups()}
+                  className="min-h-[34px] px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+                >
+                  Enable Popups
+                </button>
+                <button
+                  onClick={handleDismissNotifBanner}
+                  className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
+                  aria-label="Dismiss notification prompt"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Call Error Alert */}
           {callError && (
             <div className="mb-4 rounded-xl bg-red-600/15 border border-red-500/30 px-4 py-3 text-xs text-red-400 flex items-center justify-between gap-3">
@@ -265,6 +365,77 @@ const AppShell: React.FC = () => {
           })}
         </div>
       </nav>
+
+      {/* FLOATING MISSED CALL NOTIFICATION BANNER */}
+      {latestMissedAlert && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="fixed top-[60px] md:top-5 left-3 right-3 md:left-auto md:right-5 md:w-[360px] z-50 rounded-2xl bg-white dark:bg-[#141419] border border-red-500/35 shadow-2xl shadow-black/25 dark:shadow-black/60 p-4"
+        >
+          <div className="flex items-start gap-3">
+            <div className="relative shrink-0">
+              <Avatar
+                src={latestMissedAlert.peerPhoto}
+                name={latestMissedAlert.peerName}
+                size="md"
+              />
+              <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center ring-2 ring-white dark:ring-[#141419]">
+                <PhoneMissed className="w-3 h-3" />
+              </span>
+            </div>
+
+            <div className="flex-1 min-w-0">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-red-500">
+                    Missed Voice Call
+                  </p>
+                  <p className="text-sm font-semibold text-zinc-900 dark:text-white truncate">
+                    {latestMissedAlert.peerName}
+                  </p>
+                  <p className="text-[11px] font-mono text-zinc-500 tabular-nums truncate">
+                    {latestMissedAlert.peerAfxId}
+                    {formatRelativeTime(latestMissedAlert.createdAt)
+                      ? ` · ${formatRelativeTime(latestMissedAlert.createdAt)}`
+                      : ''}
+                  </p>
+                </div>
+                <button
+                  onClick={dismissMissedAlert}
+                  className="p-1 -mr-1 -mt-1 rounded-lg text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 shrink-0"
+                  aria-label="Dismiss missed call alert"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="mt-3 flex items-center gap-2">
+                <button
+                  onClick={() => void handleMissedCallBack()}
+                  className="flex-1 min-h-[36px] px-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>Call Back</span>
+                </button>
+                <button
+                  onClick={() => void handleMissedCallMessage()}
+                  className="flex-1 min-h-[36px] px-3 rounded-xl bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-900 dark:text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Message</span>
+                </button>
+                <button
+                  onClick={handleMissedCallView}
+                  className="min-h-[36px] px-3 rounded-xl border border-zinc-200 dark:border-white/10 hover:bg-zinc-100 dark:hover:bg-white/5 text-zinc-600 dark:text-zinc-300 text-xs font-medium transition-colors"
+                >
+                  View
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* GLOBAL FULL-SCREEN & MINIMIZED CALL OVERLAY */}
       <CallOverlay />

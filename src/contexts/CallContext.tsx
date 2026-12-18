@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   addDoc,
   collection,
@@ -6,6 +6,7 @@ import {
   getDoc,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -15,7 +16,15 @@ import {
 import { useAuth } from './AuthContext';
 import { OperationType, db, handleFirestoreError } from '../services/firebase/config';
 import { toneGenerator } from '../services/audio/ToneGenerator';
-import { showLocalNotification } from '../services/notifications/NotificationService';
+import {
+  closeCallNotification,
+  dispatchCallWindowEvent,
+  showIncomingCallNotification,
+  showMissedCallNotification,
+  showOutgoingCallNotification,
+  subscribeToNotificationActions,
+  updateDocumentBadgeTitle,
+} from '../services/notifications/NotificationService';
 import {
   LiveTranscriber,
   translateTranscriptText,
@@ -26,6 +35,7 @@ import {
   getEffectiveNetworkType,
 } from '../services/webrtc/WebRTCManager';
 import {
+  CallRecord,
   CallRecordStatus,
   CallSession,
   CallState,
@@ -34,7 +44,7 @@ import {
   TranscriptEntry,
   TranscriptLanguage,
 } from '../types';
-import { buildConversationId, formatDuration } from '../utils/format';
+import { buildConversationId, formatDuration, toMillis } from '../utils/format';
 
 export type AudioOutputMode = 'earpiece' | 'speaker' | 'bluetooth';
 
@@ -48,6 +58,7 @@ interface CallContextValue {
   availableOutputs: MediaDeviceInfo[];
   selectedOutputId: string;
   isMinimized: boolean;
+  isIncomingMinimized: boolean;
   callError: string | null;
   stats: CallStatsMetrics;
   transcriptEntries: TranscriptEntry[];
@@ -66,6 +77,7 @@ interface CallContextValue {
   setAudioOutputMode: (mode: AudioOutputMode) => Promise<void>;
   selectOutputDevice: (deviceId: string) => Promise<void>;
   setMinimized: (minimized: boolean) => void;
+  setIncomingMinimized: (minimized: boolean) => void;
   toggleLiveTranscript: () => Promise<void>;
   respondToTranscriptRequest: (accept: boolean) => Promise<void>;
   setTranscriptLang: (lang: TranscriptLanguage) => void;
@@ -73,6 +85,35 @@ interface CallContextValue {
   setTranslationTarget: (target: 'en' | 'bn') => void;
   saveCurrentTranscript: () => Promise<boolean>;
   clearCallError: () => void;
+  unseenMissedCalls: CallRecord[];
+  unseenMissedCount: number;
+  lastSeenMissedAt: number;
+  latestMissedAlert: CallRecord | null;
+  dismissMissedAlert: () => void;
+  markMissedCallsSeen: () => void;
+  setMissedNotificationClickHandler: (handler: (() => void) | null) => void;
+}
+
+const getMissedSeenStorageKey = (uid: string) => `afx_call_missed_seen_at_${uid}`;
+
+function readMissedSeenAt(uid: string): number {
+  if (!uid || typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(getMissedSeenStorageKey(uid));
+    const parsed = raw ? Number(raw) : 0;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeMissedSeenAt(uid: string, timestampMs: number): void {
+  if (!uid || typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(getMissedSeenStorageKey(uid), String(timestampMs));
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 const DEFAULT_STATS: CallStatsMetrics = {
@@ -108,6 +149,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [availableOutputs, setAvailableOutputs] = useState<MediaDeviceInfo[]>([]);
   const [selectedOutputId, setSelectedOutputId] = useState<string>('default');
   const [isMinimized, setMinimized] = useState(false);
+  const [isIncomingMinimized, setIncomingMinimized] = useState(false);
   const [callError, setCallError] = useState<string | null>(null);
   const [stats, setStats] = useState<CallStatsMetrics>(DEFAULT_STATS);
 
@@ -117,6 +159,11 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [transcriptLang, setTranscriptLangState] = useState<TranscriptLanguage>('en');
   const [translationEnabled, setTranslationEnabled] = useState(false);
   const [translationTarget, setTranslationTarget] = useState<'en' | 'bn'>('en');
+
+  // Missed call notification state
+  const [missedRecords, setMissedRecords] = useState<CallRecord[]>([]);
+  const [lastSeenMissedAt, setLastSeenMissedAt] = useState<number>(() => readMissedSeenAt(uid));
+  const [latestMissedAlert, setLatestMissedAlert] = useState<CallRecord | null>(null);
 
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const webrtcRef = useRef<WebRTCManager | null>(null);
@@ -133,6 +180,34 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const translationEnabledRef = useRef(false);
   const translationTargetRef = useRef<'en' | 'bn'>('en');
   const transcriptLangRef = useRef<TranscriptLanguage>('en');
+  const userSettingsRef = useRef(userAccount?.settings);
+  const ringingIncomingIdRef = useRef<string | null>(null);
+  const recordedIncomingMissedRef = useRef<Set<string>>(new Set());
+  const notifiedMissedIdsRef = useRef<Set<string>>(new Set());
+  const missedHydratedRef = useRef(false);
+  const lastSeenMissedAtRef = useRef<number>(lastSeenMissedAt);
+  const missedNotificationClickRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    userSettingsRef.current = userAccount?.settings;
+  }, [userAccount?.settings]);
+
+  useEffect(() => {
+    lastSeenMissedAtRef.current = lastSeenMissedAt;
+  }, [lastSeenMissedAt]);
+
+  // Reset missed-call tracking when authenticated user changes
+  useEffect(() => {
+    const stored = readMissedSeenAt(uid);
+    setLastSeenMissedAt(stored);
+    lastSeenMissedAtRef.current = stored;
+    setMissedRecords([]);
+    setLatestMissedAlert(null);
+    missedHydratedRef.current = false;
+    notifiedMissedIdsRef.current.clear();
+    recordedIncomingMissedRef.current.clear();
+    ringingIncomingIdRef.current = null;
+  }, [uid]);
 
   useEffect(() => {
     callStateRef.current = callState;
@@ -529,6 +604,37 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [isTranscriptActive, activeCall?.callId, uid, upsertTranscriptEntry]);
 
+  const recordIncomingMissedCall = useCallback(
+    async (session: CallSession) => {
+      if (!uid || !session.callId || recordedIncomingMissedRef.current.has(session.callId)) {
+        return;
+      }
+      recordedIncomingMissedRef.current.add(session.callId);
+
+      const historyRef = doc(db, 'users', uid, 'callHistory', session.callId);
+      try {
+        const existingSnap = await getDoc(historyRef);
+        if (existingSnap.exists()) return;
+        await setDoc(historyRef, {
+          callId: session.callId,
+          peerUid: session.callerId,
+          peerName: (session.callerName || 'AFX User').slice(0, 80),
+          peerAfxId: session.callerAfxId,
+          peerPhoto: (session.callerPhoto || '').slice(0, 1000),
+          direction: 'incoming',
+          status: 'missed',
+          durationSec: 0,
+          quality: 'unavailable',
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        recordedIncomingMissedRef.current.delete(session.callId);
+        console.warn('Incoming missed call history write skipped:', err);
+      }
+    },
+    [uid]
+  );
+
   // Listen for incoming calls addressed to the authenticated user
   useEffect(() => {
     if (!authReady || !uid || !userAccount) return;
@@ -543,13 +649,23 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       q,
       (snapshot) => {
         const now = Date.now();
+        const settings = userSettingsRef.current;
         let nextIncoming: CallSession | null = null;
 
         for (const docSnap of snapshot.docs) {
           const data = docSnap.data() as CallSession;
+          const created = (data.createdAt as { toMillis?: () => number })?.toMillis?.() || now;
+
+          // Ensure callee records missed calls in personal callHistory even if unanswered before accepting
+          if (data.status === 'missed') {
+            if (ringingIncomingIdRef.current === data.callId || now - created < 86_400_000) {
+              void recordIncomingMissedCall(data);
+            }
+            continue;
+          }
+
           if (data.status !== 'calling' && data.status !== 'ringing') continue;
           // Ignore stale invitations older than 90 seconds
-          const created = (data.createdAt as { toMillis?: () => number })?.toMillis?.() || now;
           if (now - created > 90_000) continue;
 
           // If we are already on another call or DND, automatically mark busy
@@ -560,7 +676,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }).catch(() => {});
             continue;
           }
-          if (userAccount.settings.dndMode) {
+          if (settings?.dndMode) {
             void updateDoc(doc(db, 'calls', data.callId), {
               status: 'busy',
               updatedAt: serverTimestamp(),
@@ -579,23 +695,39 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         if (nextIncoming) {
+          ringingIncomingIdRef.current = nextIncoming.callId;
           setIncomingCall((prev) => {
             if (prev?.callId !== nextIncoming!.callId) {
-              if (!userAccount.settings.muteAllNotifications && userAccount.settings.callNotifications) {
-                toneGenerator.startIncomingRingtone(userAccount.settings.ringtone, true);
-                showLocalNotification(
-                  `Incoming AFX CALL`,
-                  `${nextIncoming!.callerName} (${nextIncoming!.callerAfxId}) is calling...`,
-                  `call-${nextIncoming!.callId}`
+              setIncomingMinimized(false);
+              dispatchCallWindowEvent('incoming', {
+                callId: nextIncoming!.callId,
+                peerName: nextIncoming!.callerName,
+                peerAfxId: nextIncoming!.callerAfxId,
+              });
+              if (settings && !settings.muteAllNotifications && settings.callNotifications) {
+                toneGenerator.startIncomingRingtone(settings.ringtone, true);
+                showIncomingCallNotification(
+                  nextIncoming!.callId,
+                  nextIncoming!.callerName,
+                  nextIncoming!.callerAfxId,
+                  () => {
+                    setIncomingMinimized(false);
+                  }
                 );
               }
             }
             return nextIncoming;
           });
         } else {
+          const previousId = ringingIncomingIdRef.current;
+          ringingIncomingIdRef.current = null;
           setIncomingCall((prev) => {
             if (prev && callStateRef.current === 'idle') {
               toneGenerator.stop();
+              closeCallNotification(`call-${prev.callId}`);
+              setIncomingMinimized(false);
+            } else if (previousId && callStateRef.current === 'idle') {
+              closeCallNotification(`call-${previousId}`);
             }
             return null;
           });
@@ -607,7 +739,68 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
 
     return unsubscribe;
-  }, [authReady, uid, userAccount]);
+  }, [authReady, uid, Boolean(userAccount), recordIncomingMissedCall]);
+
+  // Listen to personal call history to detect & notify on unseen incoming missed calls
+  useEffect(() => {
+    if (!authReady || !uid || !userAccount) return;
+
+    const q = query(
+      collection(db, 'users', uid, 'callHistory'),
+      orderBy('createdAt', 'desc'),
+      limit(30)
+    );
+
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const incomingMissed = snapshot.docs
+          .map((d) => ({ ...(d.data() as CallRecord), id: d.id }))
+          .filter((rec) => rec.direction === 'incoming' && rec.status === 'missed');
+
+        setMissedRecords(incomingMissed);
+
+        if (!missedHydratedRef.current) {
+          incomingMissed.forEach((rec) => notifiedMissedIdsRef.current.add(rec.id));
+          missedHydratedRef.current = true;
+          return;
+        }
+
+        const freshUnseen = incomingMissed.filter(
+          (rec) =>
+            !notifiedMissedIdsRef.current.has(rec.id) &&
+            toMillis(rec.createdAt) > lastSeenMissedAtRef.current
+        );
+
+        if (freshUnseen.length > 0) {
+          freshUnseen.forEach((rec) => notifiedMissedIdsRef.current.add(rec.id));
+          const newest = freshUnseen[0];
+          setLatestMissedAlert(newest);
+
+          const settings = userSettingsRef.current;
+          const allowNotify = Boolean(
+            settings &&
+              settings.callNotifications &&
+              !settings.muteAllNotifications &&
+              !settings.dndMode
+          );
+          if (allowNotify) {
+            if (settings?.notificationSound) {
+              toneGenerator.playMissedCallTone(true);
+            }
+            showMissedCallNotification(newest.peerName, newest.peerAfxId, () => {
+              missedNotificationClickRef.current?.();
+            });
+          }
+        }
+      },
+      (err) => {
+        console.error('Missed call history listener error:', err);
+      }
+    );
+
+    return unsubscribe;
+  }, [authReady, uid, Boolean(userAccount)]);
 
   const attachCallSessionWatcher = useCallback(
     (callId: string, isCaller: boolean) => {
@@ -624,6 +817,21 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           if (isCaller && data.status === 'ringing' && callStateRef.current === 'calling') {
             setCallState('ringing');
+            dispatchCallWindowEvent('ringing', {
+              callId: data.callId,
+              peerName: data.calleeName,
+              peerAfxId: data.calleeAfxId,
+            });
+            const settings = userSettingsRef.current;
+            if (settings && !settings.muteAllNotifications && settings.callNotifications) {
+              showOutgoingCallNotification(
+                data.callId,
+                data.calleeName,
+                data.calleeAfxId,
+                'Ringing',
+                () => setMinimized(false)
+              );
+            }
           }
 
           if (isCaller && data.answer && webrtcRef.current) {
@@ -650,6 +858,12 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
             void persistCallRecordAndChatEvent(data, histStatus, finalDuration);
 
+            closeCallNotification(`call-${data.callId}`);
+            dispatchCallWindowEvent(data.status === 'missed' ? 'missed' : 'ended', {
+              callId: data.callId,
+              peerName: isCaller ? data.calleeName : data.callerName,
+              peerAfxId: isCaller ? data.calleeAfxId : data.callerAfxId,
+            });
             setCallState(data.status);
             toneGenerator.playEndCallTone();
             teardownMediaAndListeners(1400);
@@ -715,6 +929,15 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
               const wasReconnecting = callStateRef.current === 'reconnecting';
               setCallState('connected');
               toneGenerator.playConnectedChime();
+              closeCallNotification(`call-${callId}`);
+              const active = activeCallRef.current;
+              if (active) {
+                dispatchCallWindowEvent('connected', {
+                  callId,
+                  peerName: active.callerId === uid ? active.calleeName : active.callerName,
+                  peerAfxId: active.callerId === uid ? active.calleeAfxId : active.callerAfxId,
+                });
+              }
               if (!callConnectedAtRef.current) {
                 callConnectedAtRef.current = Date.now();
                 durationTimerRef.current = window.setInterval(() => {
@@ -859,6 +1082,20 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setActiveCall(sessionDoc);
         void updatePresence('busy');
         toneGenerator.startOutgoingRingback();
+        dispatchCallWindowEvent('calling', {
+          callId,
+          peerName: target.displayName,
+          peerAfxId: target.afxId,
+        });
+        if (!userAccount.settings.muteAllNotifications && userAccount.settings.callNotifications) {
+          showOutgoingCallNotification(
+            callId,
+            target.displayName,
+            target.afxId,
+            'Calling',
+            () => setMinimized(false)
+          );
+        }
         attachCallSessionWatcher(callId, true);
 
         // 45-second unanswered timeout -> mark as missed
@@ -895,6 +1132,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const session = incomingCall;
     setIncomingCall(null);
+    setIncomingMinimized(false);
+    closeCallNotification(`call-${session.callId}`);
     recordedHistoryCallIdRef.current = null;
     toneGenerator.stop();
     setActiveCall(session);
@@ -950,6 +1189,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!incomingCall) return;
     const session = incomingCall;
     setIncomingCall(null);
+    setIncomingMinimized(false);
+    closeCallNotification(`call-${session.callId}`);
     toneGenerator.stop();
     try {
       await updateDoc(doc(db, 'calls', session.callId), {
@@ -965,9 +1206,11 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const endCall = useCallback(async () => {
     const session = activeCallRef.current;
     if (!session) {
+      closeCallNotification();
       teardownMediaAndListeners(0);
       return;
     }
+    closeCallNotification(`call-${session.callId}`);
 
     const finalDuration = callConnectedAtRef.current
       ? Math.floor((Date.now() - callConnectedAtRef.current) / 1000)
@@ -1099,6 +1342,83 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const clearCallError = useCallback(() => setCallError(null), []);
 
+  const unseenMissedCalls = useMemo(
+    () => missedRecords.filter((rec) => toMillis(rec.createdAt) > lastSeenMissedAt),
+    [missedRecords, lastSeenMissedAt]
+  );
+
+  const unseenMissedCount = unseenMissedCalls.length;
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (incomingCall && callState === 'idle') {
+      document.title = `Incoming Call · ${incomingCall.callerName} — AFX CALL`;
+    } else if (callState === 'calling' && activeCall) {
+      document.title = `Calling ${activeCall.calleeName}... — AFX CALL`;
+    } else if (callState === 'ringing' && activeCall) {
+      document.title = `Ringing ${activeCall.calleeName}... — AFX CALL`;
+    } else if (callState === 'connected' && activeCall) {
+      const peer = activeCall.callerId === uid ? activeCall.calleeName : activeCall.callerName;
+      document.title = `On Call · ${peer} — AFX CALL`;
+    } else {
+      updateDocumentBadgeTitle(unseenMissedCount);
+    }
+    return () => {
+      updateDocumentBadgeTitle(0);
+    };
+  }, [unseenMissedCount, incomingCall, callState, activeCall, uid]);
+
+  // Wire Service Worker notification action buttons (Accept / Decline / End Call / Tap)
+  const acceptRef = useRef(acceptIncomingCall);
+  const rejectRef = useRef(rejectIncomingCall);
+  const endRef = useRef(endCall);
+  useEffect(() => {
+    acceptRef.current = acceptIncomingCall;
+  }, [acceptIncomingCall]);
+  useEffect(() => {
+    rejectRef.current = rejectIncomingCall;
+  }, [rejectIncomingCall]);
+  useEffect(() => {
+    endRef.current = endCall;
+  }, [endCall]);
+
+  useEffect(() => {
+    return subscribeToNotificationActions((payload) => {
+      if (payload.kind === 'missed_call') {
+        missedNotificationClickRef.current?.();
+        return;
+      }
+      if (payload.action === 'accept') {
+        setIncomingMinimized(false);
+        void acceptRef.current();
+      } else if (payload.action === 'decline') {
+        void rejectRef.current();
+      } else if (payload.action === 'hangup') {
+        void endRef.current();
+      } else {
+        setMinimized(false);
+        setIncomingMinimized(false);
+      }
+    });
+  }, []);
+
+  const dismissMissedAlert = useCallback(() => {
+    setLatestMissedAlert(null);
+  }, []);
+
+  const markMissedCallsSeen = useCallback(() => {
+    if (!uid) return;
+    const now = Date.now();
+    setLastSeenMissedAt(now);
+    lastSeenMissedAtRef.current = now;
+    writeMissedSeenAt(uid, now);
+    setLatestMissedAlert(null);
+  }, [uid]);
+
+  const setMissedNotificationClickHandler = useCallback((handler: (() => void) | null) => {
+    missedNotificationClickRef.current = handler;
+  }, []);
+
   return (
     <CallContext.Provider
       value={{
@@ -1111,6 +1431,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         availableOutputs,
         selectedOutputId,
         isMinimized,
+        isIncomingMinimized,
         callError,
         stats,
         transcriptEntries,
@@ -1129,6 +1450,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setAudioOutputMode,
         selectOutputDevice,
         setMinimized,
+        setIncomingMinimized,
         toggleLiveTranscript,
         respondToTranscriptRequest,
         setTranscriptLang,
@@ -1136,6 +1458,13 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setTranslationTarget,
         saveCurrentTranscript,
         clearCallError,
+        unseenMissedCalls,
+        unseenMissedCount,
+        lastSeenMissedAt,
+        latestMissedAlert,
+        dismissMissedAlert,
+        markMissedCallsSeen,
+        setMissedNotificationClickHandler,
       }}
     >
       {children}

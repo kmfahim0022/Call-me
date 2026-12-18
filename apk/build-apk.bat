@@ -17,6 +17,15 @@ if errorlevel 1 (
   exit /b 1
 )
 
+if not defined ANDROID_HOME if not defined ANDROID_SDK_ROOT (
+  if exist "%LOCALAPPDATA%\Android\Sdk" (
+    set "ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk"
+    set "ANDROID_SDK_ROOT=%LOCALAPPDATA%\Android\Sdk"
+  ) else (
+    echo Warning: ANDROID_HOME / ANDROID_SDK_ROOT is not set. Ensure Android SDK is configured.
+  )
+)
+
 echo [1/5] Installing web dependencies...
 call npm install
 if errorlevel 1 exit /b 1
@@ -26,9 +35,7 @@ call npm run build
 if errorlevel 1 exit /b 1
 
 echo [3/5] Installing Capacitor Android tooling...
-call npm install --no-save @capacitor/core @capacitor/android
-if errorlevel 1 exit /b 1
-call npm install --no-save -D @capacitor/cli
+call npm install --no-save @capacitor/core @capacitor/android @capacitor/cli
 if errorlevel 1 exit /b 1
 
 echo [4/5] Generating and syncing native Android project...

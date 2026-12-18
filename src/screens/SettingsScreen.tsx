@@ -24,6 +24,7 @@ import { toneGenerator } from '../services/audio/ToneGenerator';
 import {
   getNotificationCapability,
   requestNotificationPermission,
+  showIncomingCallNotification,
 } from '../services/notifications/NotificationService';
 import { PUBLIC_STUN_SERVERS, getEffectiveNetworkType } from '../services/webrtc/WebRTCManager';
 import { Avatar } from '../components/Avatar';
@@ -610,17 +611,35 @@ export const SettingsScreen: React.FC = () => {
                     Current status: <strong className="capitalize">{notifPerm}</strong>
                   </p>
                 </div>
-                {notifPerm !== 'granted' && (
-                  <button
-                    onClick={async () => {
-                      const res = await requestNotificationPermission();
-                      setNotifPerm(res);
-                    }}
-                    className="min-h-[40px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
-                  >
-                    Enable Notifications
-                  </button>
-                )}
+                <div className="flex items-center gap-2">
+                  {notifPerm !== 'granted' ? (
+                    <button
+                      onClick={async () => {
+                        const res = await requestNotificationPermission();
+                        setNotifPerm(res);
+                      }}
+                      className="min-h-[40px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+                    >
+                      Enable Notifications
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => {
+                        toneGenerator.startIncomingRingtone(settings.ringtone, true);
+                        window.setTimeout(() => toneGenerator.stop(), 1600);
+                        showIncomingCallNotification(
+                          'test_popup',
+                          'AFX Test Caller',
+                          userAccount.afxId
+                        );
+                        setStatusMsg('Test calling notification popup sent.');
+                      }}
+                      className="min-h-[40px] px-4 rounded-xl bg-zinc-200 dark:bg-white/10 hover:bg-zinc-300 dark:hover:bg-white/15 text-zinc-900 dark:text-white text-xs font-semibold"
+                    >
+                      Test Call Popup
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="divide-y divide-zinc-200 dark:divide-white/10">

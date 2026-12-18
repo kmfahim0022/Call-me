@@ -18,7 +18,15 @@ if ! command -v java >/dev/null 2>&1; then
 fi
 
 if [ -z "${ANDROID_HOME:-}" ] && [ -z "${ANDROID_SDK_ROOT:-}" ]; then
-  echo "Warning: ANDROID_HOME / ANDROID_SDK_ROOT is not set. Ensure Android SDK is configured."
+  if [ -d "$HOME/Library/Android/sdk" ]; then
+    export ANDROID_HOME="$HOME/Library/Android/sdk"
+    export ANDROID_SDK_ROOT="$ANDROID_HOME"
+  elif [ -d "$HOME/Android/Sdk" ]; then
+    export ANDROID_HOME="$HOME/Android/Sdk"
+    export ANDROID_SDK_ROOT="$ANDROID_HOME"
+  else
+    echo "Warning: ANDROID_HOME / ANDROID_SDK_ROOT is not set. Ensure Android SDK is configured."
+  fi
 fi
 
 echo "[1/5] Installing web dependencies..."
@@ -28,8 +36,7 @@ echo "[2/5] Building AFX CALL web bundle..."
 npm run build
 
 echo "[3/5] Installing Capacitor Android tooling..."
-npm install --no-save @capacitor/core @capacitor/android
-npm install --no-save -D @capacitor/cli
+npm install --no-save @capacitor/core @capacitor/android @capacitor/cli
 
 echo "[4/5] Generating and syncing native Android project..."
 if [ ! -d "android" ]; then

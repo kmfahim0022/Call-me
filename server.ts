@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
@@ -281,6 +282,141 @@ async function createServer() {
       const message = error instanceof Error ? error.message : 'Audio transcription failed.';
       res.status(500).json({ error: message });
     }
+  });
+
+  // Short voice-memo storage fallback when Firebase Storage is not enabled yet
+  const voiceMemoDir = path.resolve(os.tmpdir(), 'afx-voice-memos');
+  fs.mkdirSync(voiceMemoDir, { recursive: true });
+
+  const voiceMimeToExt: Record<string, string> = {
+    'audio/webm': 'webm',
+    'audio/ogg': 'ogg',
+    'audio/mp4': 'm4a',
+    'audio/mpeg': 'mp3',
+    'audio/wav': 'wav',
+  };
+  const voiceExtToMime: Record<string, string> = {
+    webm: 'audio/webm',
+    ogg: 'audio/ogg',
+    m4a: 'audio/mp4',
+    mp3: 'audio/mpeg',
+    wav: 'audio/wav',
+  };
+
+  app.post('/api/chat/voice-memo', rateLimit(40), requireFirebaseAuth, async (req, res) => {
+    try {
+      const { audioBase64, mimeType } = req.body as {
+        audioBase64?: string;
+        mimeType?: string;
+      };
+
+      if (!audioBase64 || typeof audioBase64 !== 'string') {
+        res.status(400).json({ error: 'Voice memo audio payload is required.' });
+        return;
+      }
+
+      if (audioBase64.length > 4_500_000) {
+        res.status(413).json({ error: 'Voice memo exceeds the 3MB short-clip limit.' });
+        return;
+      }
+
+      const cleanMime = typeof mimeType === 'string' ? mimeType.split(';')[0].trim().toLowerCase() : 'audio/webm';
+      const ext = voiceMimeToExt[cleanMime];
+      if (!ext) {
+        res.status(400).json({ error: 'Unsupported voice memo audio format.' });
+        return;
+      }
+
+      const audioBuffer = Buffer.from(audioBase64, 'base64');
+      if (audioBuffer.length === 0 || audioBuffer.length > 3 * 1024 * 1024) {
+        res.status(413).json({ error: 'Voice memo clip must be under 3MB.' });
+        return;
+      }
+
+      const clipFileName = `${crypto.randomUUID()}.${ext}`;
+      const targetPath = path.resolve(voiceMemoDir, clipFileName);
+      if (!targetPath.startsWith(voiceMemoDir + path.sep)) {
+        res.status(400).json({ error: 'Invalid voice memo destination.' });
+        return;
+      }
+
+      await fs.promises.writeFile(targetPath, audioBuffer);
+
+      // Keep temporary voice memo cache bounded to 200 recent clips
+      try {
+        const entries = await fs.promises.readdir(voiceMemoDir);
+        if (entries.length > 200) {
+          const stats = await Promise.all(
+            entries.map(async (name) => {
+              const full = path.resolve(voiceMemoDir, name);
+              const st = await fs.promises.stat(full);
+              return { full, mtimeMs: st.mtimeMs };
+            })
+          );
+          stats.sort((a, b) => a.mtimeMs - b.mtimeMs);
+          const toDelete = stats.slice(0, entries.length - 200);
+          await Promise.all(toDelete.map((item) => fs.promises.unlink(item.full).catch(() => {})));
+        }
+      } catch {
+        // Non-fatal cache pruning error
+      }
+
+      res.json({
+        url: `/api/chat/voice-memo/${clipFileName}`,
+        size: audioBuffer.length,
+      });
+    } catch (error) {
+      console.error('Voice memo upload error:', error);
+      res.status(500).json({ error: 'Unable to save voice memo clip.' });
+    }
+  });
+
+  app.get('/api/chat/voice-memo/:clipId', (req, res) => {
+    const clipId = req.params.clipId || '';
+    const match = clipId.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(webm|ogg|m4a|mp3|wav)$/i);
+    if (!match) {
+      res.status(400).json({ error: 'Invalid voice memo ID.' });
+      return;
+    }
+
+    const filePath = path.resolve(voiceMemoDir, clipId);
+    if (!filePath.startsWith(voiceMemoDir + path.sep) || !fs.existsSync(filePath)) {
+      res.status(404).json({ error: 'Voice memo clip not found.' });
+      return;
+    }
+
+    const ext = match[1].toLowerCase();
+    const contentType = voiceExtToMime[ext] || 'audio/webm';
+    const stat = fs.statSync(filePath);
+    const total = stat.size;
+    const range = req.headers.range;
+
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader('Accept-Ranges', 'bytes');
+
+    if (range) {
+      const parts = range.replace(/bytes=/, '').split('-');
+      const start = Math.max(0, parseInt(parts[0], 10) || 0);
+      const end = parts[1] ? Math.min(total - 1, parseInt(parts[1], 10)) : total - 1;
+      if (start > end || start >= total) {
+        res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+        return;
+      }
+      res.writeHead(206, {
+        'Content-Range': `bytes ${start}-${end}/${total}`,
+        'Content-Length': end - start + 1,
+        'Content-Type': contentType,
+      });
+      fs.createReadStream(filePath, { start, end }).pipe(res);
+      return;
+    }
+
+    res.writeHead(200, {
+      'Content-Length': total,
+      'Content-Type': contentType,
+    });
+    fs.createReadStream(filePath).pipe(res);
   });
 
   if (!isProduction) {

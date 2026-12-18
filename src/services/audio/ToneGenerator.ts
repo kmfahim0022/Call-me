@@ -117,6 +117,19 @@ class ToneGenerator {
   playMessageChime() {
     this.playTone([740, 987.77], 110, 0.045, 'sine');
   }
+
+  playMissedCallTone(vibrate = true) {
+    // Gentle descending two-tone missed call alert
+    this.playTone([622.25], 130, 0.065, 'sine');
+    window.setTimeout(() => this.playTone([440], 210, 0.06, 'sine'), 150);
+    if (vibrate && typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      try {
+        navigator.vibrate([120, 80, 120]);
+      } catch {
+        // Ignore unsupported vibration
+      }
+    }
+  }
 }
 
 export const toneGenerator = new ToneGenerator();

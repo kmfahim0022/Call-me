@@ -33,6 +33,7 @@ export const CallOverlay: React.FC = () => {
     isMuted,
     audioOutput,
     isMinimized,
+    isIncomingMinimized,
     stats,
     transcriptEntries,
     transcriptError,
@@ -48,6 +49,7 @@ export const CallOverlay: React.FC = () => {
     toggleMute,
     setAudioOutputMode,
     setMinimized,
+    setIncomingMinimized,
     toggleLiveTranscript,
     respondToTranscriptRequest,
     setTranscriptLang,
@@ -61,13 +63,83 @@ export const CallOverlay: React.FC = () => {
 
   const uid = firebaseUser?.uid || '';
 
-  // 1. FULL-SCREEN INCOMING CALL SCREEN
+  // 1a. COMPACT HEADS-UP INCOMING CALL NOTIFICATION POPUP
+  if (incomingCall && callState === 'idle' && isIncomingMinimized) {
+    return (
+      <div
+        role="alertdialog"
+        aria-live="assertive"
+        aria-label="Incoming call notification"
+        className="fixed top-3 left-3 right-3 md:left-auto md:right-5 md:w-[380px] z-[9999] rounded-2xl bg-[#111116]/98 backdrop-blur-xl border border-emerald-500/40 shadow-2xl shadow-black/60 p-4 text-white"
+      >
+        <div className="flex items-center gap-3">
+          <div className="relative shrink-0">
+            <span className="absolute inset-0 rounded-full border border-emerald-400/50 animate-ping" />
+            <Avatar src={incomingCall.callerPhoto} name={incomingCall.callerName} size="md" />
+          </div>
+          <button
+            onClick={() => setIncomingMinimized(false)}
+            className="flex-1 min-w-0 text-left"
+          >
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
+              Incoming Voice Call
+            </p>
+            <p className="text-sm font-bold text-white truncate">{incomingCall.callerName}</p>
+            <p className="text-[11px] font-mono text-zinc-400 tabular-nums truncate">
+              {incomingCall.callerAfxId} · Ringing...
+            </p>
+          </button>
+          <button
+            onClick={() => setIncomingMinimized(false)}
+            className="min-h-[36px] min-w-[36px] rounded-xl bg-white/10 hover:bg-white/15 flex items-center justify-center text-white shrink-0"
+            aria-label="Expand incoming call"
+          >
+            <Maximize2 className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <button
+            onClick={() => void rejectIncomingCall()}
+            className="min-h-[40px] rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] transition-all text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+          >
+            <PhoneOff className="w-4 h-4" />
+            <span>Decline</span>
+          </button>
+          <button
+            onClick={() => void acceptIncomingCall()}
+            className="min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] transition-all text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+          >
+            <Phone className="w-4 h-4" />
+            <span>Accept</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // 1b. FULL-SCREEN INCOMING CALL SCREEN
   if (incomingCall && callState === 'idle') {
     return (
-      <div className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-[#070709]/98 backdrop-blur-xl text-white px-6 py-10">
-        <div className="text-center space-y-1">
-          <p className="text-xs font-medium tracking-widest text-zinc-400">AFX CALL · INCOMING VOICE CALL</p>
-          <p className="text-xs text-zinc-500">Encrypted DTLS-SRTP · No SIM Required</p>
+      <div
+        role="alertdialog"
+        aria-live="assertive"
+        aria-label="Incoming voice call"
+        className="fixed inset-0 z-[9999] flex flex-col items-center justify-between bg-[#070709]/98 backdrop-blur-xl text-white px-6 py-10"
+      >
+        <div className="w-full max-w-md flex items-center justify-between gap-2">
+          <button
+            onClick={() => setIncomingMinimized(true)}
+            className="min-h-[40px] px-3 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5"
+            aria-label="Minimize incoming call to popup"
+          >
+            <ChevronDown className="w-4 h-4" />
+            <span>Popup</span>
+          </button>
+          <div className="text-right space-y-0.5">
+            <p className="text-[11px] font-medium tracking-widest text-zinc-400">AFX CALL · INCOMING</p>
+            <p className="text-[11px] text-zinc-500">Encrypted DTLS-SRTP</p>
+          </div>
         </div>
 
         <div className="flex flex-col items-center text-center space-y-6">
@@ -140,19 +212,36 @@ export const CallOverlay: React.FC = () => {
     unavailable: { text: 'Network unavailable', color: 'text-red-400' },
   };
 
-  // 2. MINIMIZED CALL BAR (allows chatting or browsing contacts during call)
+  // 2. MINIMIZED CALL POPUP BAR (allows chatting or browsing contacts while calling)
   if (isMinimized) {
+    const isDialing = callState === 'calling' || callState === 'ringing' || callState === 'connecting';
     return (
-      <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-1.5rem)] max-w-lg rounded-2xl bg-[#141418]/95 backdrop-blur-lg border border-white/10 shadow-2xl px-4 py-2.5 flex items-center justify-between gap-3 text-white">
+      <div
+        role="status"
+        aria-live="polite"
+        className={`fixed top-3 left-1/2 -translate-x-1/2 z-[9999] w-[calc(100%-1.5rem)] max-w-lg rounded-2xl bg-[#141418]/98 backdrop-blur-lg border shadow-2xl shadow-black/60 px-4 py-2.5 flex items-center justify-between gap-3 text-white ${
+          isDialing ? 'border-red-500/45' : 'border-emerald-500/35'
+        }`}
+      >
         <button
           onClick={() => setMinimized(false)}
           className="flex items-center gap-3 min-w-0 text-left flex-1"
         >
-          <Avatar src={peerPhoto} name={peerName} size="sm" />
+          <div className="relative shrink-0">
+            {isDialing && (
+              <span className="absolute -inset-0.5 rounded-full border border-red-500/60 animate-ping" />
+            )}
+            <Avatar src={peerPhoto} name={peerName} size="sm" />
+          </div>
           <div className="min-w-0">
             <p className="text-sm font-semibold truncate text-white">{peerName}</p>
-            <p className="text-xs font-mono text-emerald-400 tabular-nums">
+            <p
+              className={`text-xs font-mono tabular-nums truncate ${
+                isDialing ? 'text-red-400' : 'text-emerald-400'
+              }`}
+            >
               {stateLabel[callState] || callState}
+              {peerAfxId ? ` · ${peerAfxId}` : ''}
               {isTranscriptActive ? ' · Live Transcript' : ''}
             </p>
           </div>
@@ -194,7 +283,7 @@ export const CallOverlay: React.FC = () => {
 
   // 3. FULL-SCREEN OUTGOING & ACTIVE CALL INTERFACE
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-[#08080A] text-white overflow-y-auto">
+    <div className="fixed inset-0 z-[9999] flex flex-col bg-[#08080A] text-white overflow-y-auto">
       {/* Top Bar */}
       <div className="flex items-center justify-between px-5 pt-safe py-4 border-b border-white/5 shrink-0">
         <button

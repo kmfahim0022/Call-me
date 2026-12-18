@@ -17,7 +17,7 @@ import {
 } from 'firebase/firestore';
 import { getDownloadURL, ref as storageRef, uploadBytesResumable } from 'firebase/storage';
 import { useAuth } from './AuthContext';
-import { OperationType, db, handleFirestoreError, storage } from '../services/firebase/config';
+import { OperationType, auth, db, handleFirestoreError, storage } from '../services/firebase/config';
 import { toneGenerator } from '../services/audio/ToneGenerator';
 import { showLocalNotification } from '../services/notifications/NotificationService';
 import {
@@ -63,7 +63,8 @@ interface ChatContextValue {
     conversationId: string,
     blob: Blob,
     durationSec: number,
-    onProgress?: (pct: number) => void
+    onProgress?: (pct: number) => void,
+    replyTo?: ReplyReference
   ) => Promise<void>;
   sendSharedProfile: (
     conversationId: string,
@@ -568,28 +569,84 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [uid, uploadToFirebaseStorage, commitMessageToFirestore]
   );
 
+  const uploadVoiceMemoViaApi = useCallback(
+    async (blob: Blob, onProgress?: (pct: number) => void): Promise<string> => {
+      onProgress?.(25);
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const result = String(reader.result || '');
+          const idx = result.indexOf(',');
+          resolve(idx >= 0 ? result.slice(idx + 1) : result);
+        };
+        reader.onerror = () => reject(new Error('Failed to read recorded voice memo.'));
+        reader.readAsDataURL(blob);
+      });
+
+      onProgress?.(60);
+      const token = await auth.currentUser?.getIdToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      const res = await fetch('/api/chat/voice-memo', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          audioBase64: base64,
+          mimeType: blob.type || 'audio/webm',
+        }),
+      });
+
+      const data = (await res.json()) as { url?: string; error?: string };
+      if (!res.ok || !data.url) {
+        throw new Error(data.error || 'Unable to upload voice memo.');
+      }
+      onProgress?.(100);
+      return data.url;
+    },
+    []
+  );
+
   const sendVoiceNote = useCallback(
     async (
       conversationId: string,
       blob: Blob,
       durationSec: number,
-      onProgress?: (pct: number) => void
+      onProgress?: (pct: number) => void,
+      replyTo?: ReplyReference
     ) => {
       if (!uid) return;
       if (!navigator.onLine) {
-        throw new Error('Cannot send voice notes while offline.');
+        throw new Error('Cannot send voice memos while offline.');
       }
       const messageId = `voice_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const ext = blob.type.includes('mp4') ? 'm4a' : 'webm';
-      const downloadUrl = await uploadToFirebaseStorage(
-        conversationId,
-        messageId,
-        blob,
-        `voice_note.${ext}`,
-        onProgress
-      );
+      const ext = blob.type.includes('mp4')
+        ? 'm4a'
+        : blob.type.includes('ogg')
+          ? 'ogg'
+          : 'webm';
 
-      const preview = `Voice note (${Math.max(1, Math.round(durationSec))}s)`;
+      let downloadUrl = '';
+      try {
+        downloadUrl = await Promise.race([
+          uploadToFirebaseStorage(
+            conversationId,
+            messageId,
+            blob,
+            `voice_memo.${ext}`,
+            onProgress
+          ),
+          new Promise<never>((_, reject) =>
+            window.setTimeout(() => reject(new Error('storage-timeout')), 8000)
+          ),
+        ]);
+      } catch {
+        // Fallback to authenticated server short-clip storage when Firebase Storage is not enabled
+        downloadUrl = await uploadVoiceMemoViaApi(blob, onProgress);
+      }
+
+      const safeDur = Math.max(1, Math.round(durationSec));
+      const preview = `Voice memo (${safeDur}s)`;
       await commitMessageToFirestore(
         conversationId,
         messageId,
@@ -597,17 +654,18 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
           messageType: 'voice',
           content: preview,
           mediaUrl: downloadUrl,
-          mediaName: `voice_note.${ext}`,
+          mediaName: `voice_memo.${ext}`,
           mediaSize: blob.size,
-          mediaDurationSec: Math.max(1, Math.round(durationSec)),
+          mediaDurationSec: safeDur,
           deliveryStatus: 'sent',
           isEdited: false,
           isDeleted: false,
+          ...(replyTo ? { replyTo } : {}),
         },
         preview
       );
     },
-    [uid, uploadToFirebaseStorage, commitMessageToFirestore]
+    [uid, uploadToFirebaseStorage, uploadVoiceMemoViaApi, commitMessageToFirestore]
   );
 
   const sendSharedProfile = useCallback(

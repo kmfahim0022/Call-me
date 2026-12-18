@@ -129,6 +129,7 @@ export const ChatsScreen: React.FC = () => {
   const [activeMsgActionId, setActiveMsgActionId] = useState<string | null>(null);
   const [forwardingMsg, setForwardingMsg] = useState<ChatMessage | null>(null);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
+  const [voiceRecorderActive, setVoiceRecorderActive] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [chatNotice, setChatNotice] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
@@ -1139,54 +1140,71 @@ export const ChatsScreen: React.FC = () => {
                 onChange={handleFileSelected}
                 className="hidden"
               />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/5"
-                title="Attach image, video, audio, or document"
-                aria-label="Attach file"
-              >
-                <Paperclip className="w-5 h-5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowEmojiPicker((s) => !s)}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/5"
-                title="Emoji picker"
-                aria-label="Toggle emoji picker"
-              >
-                <Smile className="w-5 h-5" />
-              </button>
 
-              <input
-                type="text"
-                maxLength={4000}
-                value={composerText}
-                onChange={(e) => {
-                  setComposerText(e.target.value);
-                  if (activeConversationId) {
-                    setTypingStatus(activeConversationId, e.target.value.trim().length > 0);
-                  }
-                }}
-                placeholder="Type a message..."
-                className="flex-1 min-h-[44px] rounded-xl bg-zinc-100 dark:bg-[#1A1A22] px-3.5 text-sm text-zinc-900 dark:text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-red-500/60"
-              />
+              {!voiceRecorderActive && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/5 shrink-0"
+                    title="Attach image, video, audio, or document"
+                    aria-label="Attach file"
+                  >
+                    <Paperclip className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowEmojiPicker((s) => !s)}
+                    className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/5 shrink-0"
+                    title="Emoji picker"
+                    aria-label="Toggle emoji picker"
+                  >
+                    <Smile className="w-5 h-5" />
+                  </button>
 
-              {composerText.trim() ? (
+                  <input
+                    type="text"
+                    maxLength={4000}
+                    value={composerText}
+                    onChange={(e) => {
+                      setComposerText(e.target.value);
+                      if (activeConversationId) {
+                        setTypingStatus(activeConversationId, e.target.value.trim().length > 0);
+                      }
+                    }}
+                    placeholder="Type a message..."
+                    className="flex-1 min-w-0 min-h-[44px] rounded-xl bg-zinc-100 dark:bg-[#1A1A22] px-3.5 text-sm text-zinc-900 dark:text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-red-500/60"
+                  />
+                </>
+              )}
+
+              {composerText.trim() && !voiceRecorderActive ? (
                 <button
                   type="submit"
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-red-600 hover:bg-red-700 text-white transition-colors"
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-red-600 hover:bg-red-700 text-white transition-colors shrink-0"
                   aria-label="Send message"
                 >
                   <Send className="w-4 h-4" />
                 </button>
               ) : (
                 <VoiceNoteRecorder
+                  onActiveChange={(active) => {
+                    setVoiceRecorderActive(active);
+                    if (active) setShowEmojiPicker(false);
+                  }}
                   onSend={async (blob, dur) => {
                     if (!activeConversationId) return;
+                    setChatError(null);
                     setUploadPct(0);
                     try {
-                      await sendVoiceNote(activeConversationId, blob, dur, (pct) => setUploadPct(pct));
+                      await sendVoiceNote(
+                        activeConversationId,
+                        blob,
+                        dur,
+                        (pct) => setUploadPct(pct),
+                        replyTo || undefined
+                      );
+                      setReplyTo(null);
                     } finally {
                       setUploadPct(null);
                     }

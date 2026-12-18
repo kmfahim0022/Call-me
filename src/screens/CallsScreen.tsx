@@ -25,7 +25,7 @@ import { db } from '../services/firebase/config';
 import { fetchPublicProfileByUid, searchUsersDirectory } from '../services/firebase/DirectoryService';
 import { Avatar } from '../components/Avatar';
 import { CallRecord, TabId } from '../types';
-import { formatDuration, formatFullDateTime } from '../utils/format';
+import { formatDuration, formatFullDateTime, toMillis } from '../utils/format';
 
 interface CallsScreenProps {
   onNavigate: (tab: TabId) => void;
@@ -33,7 +33,7 @@ interface CallsScreenProps {
 
 export const CallsScreen: React.FC<CallsScreenProps> = ({ onNavigate }) => {
   const { firebaseUser } = useAuth();
-  const { startCall } = useCall();
+  const { startCall, lastSeenMissedAt, unseenMissedCount, markMissedCallsSeen } = useCall();
   const { openOrCreateConversation } = useChat();
   const uid = firebaseUser?.uid || '';
 
@@ -44,6 +44,15 @@ export const CallsScreen: React.FC<CallsScreenProps> = ({ onNavigate }) => {
   const [dialAfxId, setDialAfxId] = useState('');
   const [dialError, setDialError] = useState<string | null>(null);
   const [dialing, setDialing] = useState(false);
+  const [seenSnapshotMs, setSeenSnapshotMs] = useState<number>(lastSeenMissedAt);
+
+  // Clear the Calls tab badge when viewing Call History while preserving row highlights for this visit
+  useEffect(() => {
+    if (unseenMissedCount > 0) {
+      setSeenSnapshotMs((prev) => Math.min(prev, lastSeenMissedAt));
+      markMissedCallsSeen();
+    }
+  }, [unseenMissedCount, lastSeenMissedAt, markMissedCallsSeen]);
 
   useEffect(() => {
     if (!uid) return;
@@ -62,6 +71,22 @@ export const CallsScreen: React.FC<CallsScreenProps> = ({ onNavigate }) => {
       () => setLoading(false)
     );
   }, [uid]);
+
+  const missedTotalCount = useMemo(
+    () => records.filter((rec) => rec.status === 'missed' || rec.status === 'rejected').length,
+    [records]
+  );
+
+  const newlyMissedCount = useMemo(
+    () =>
+      records.filter(
+        (rec) =>
+          rec.direction === 'incoming' &&
+          rec.status === 'missed' &&
+          toMillis(rec.createdAt) > seenSnapshotMs
+      ).length,
+    [records, seenSnapshotMs]
+  );
 
   const filtered = useMemo(() => {
     return records.filter((rec) => {
@@ -174,6 +199,34 @@ export const CallsScreen: React.FC<CallsScreenProps> = ({ onNavigate }) => {
         {dialError && <p className="text-xs text-red-500">{dialError}</p>}
       </div>
 
+      {/* Missed Calls Summary Strip */}
+      {newlyMissedCount > 0 && (
+        <div className="rounded-2xl bg-red-500/10 border border-red-500/25 px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <PhoneMissed className="w-4 h-4 text-red-500 shrink-0" />
+            <p className="text-xs font-medium text-red-600 dark:text-red-400">
+              You have {newlyMissedCount} new missed {newlyMissedCount === 1 ? 'call' : 'calls'}.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {category !== 'missed' && (
+              <button
+                onClick={() => setCategory('missed')}
+                className="min-h-[32px] px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+              >
+                View Missed
+              </button>
+            )}
+            <button
+              onClick={() => setSeenSnapshotMs(Date.now())}
+              className="min-h-[32px] px-2.5 rounded-lg text-xs font-medium text-red-600 dark:text-red-300 hover:bg-red-500/10"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Filters & Search */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-200/70 dark:bg-[#141419] w-fit">
@@ -181,13 +234,18 @@ export const CallsScreen: React.FC<CallsScreenProps> = ({ onNavigate }) => {
             <button
               key={cat}
               onClick={() => setCategory(cat)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium capitalize transition-colors ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium capitalize transition-colors inline-flex items-center gap-1.5 ${
                 category === cat
                   ? 'bg-white dark:bg-[#24242E] text-zinc-900 dark:text-white shadow-sm'
                   : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
               }`}
             >
-              {cat}
+              <span>{cat}</span>
+              {cat === 'missed' && missedTotalCount > 0 && (
+                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-red-600/15 text-red-600 dark:text-red-400 font-mono text-[10px] font-semibold flex items-center justify-center tabular-nums">
+                  {missedTotalCount > 99 ? '99+' : missedTotalCount}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -218,17 +276,32 @@ export const CallsScreen: React.FC<CallsScreenProps> = ({ onNavigate }) => {
         ) : (
           filtered.map((rec) => {
             const isMissed = rec.status === 'missed' || rec.status === 'rejected' || rec.status === 'failed';
+            const isNewMissed =
+              rec.direction === 'incoming' &&
+              rec.status === 'missed' &&
+              toMillis(rec.createdAt) > seenSnapshotMs;
             return (
               <div
                 key={rec.id}
-                className="px-5 py-4 flex items-center justify-between gap-3 hover:bg-zinc-50 dark:hover:bg-white/[0.02]"
+                className={`px-5 py-4 flex items-center justify-between gap-3 transition-colors ${
+                  isNewMissed
+                    ? 'bg-red-500/[0.06] dark:bg-red-500/[0.08] hover:bg-red-500/[0.09]'
+                    : 'hover:bg-zinc-50 dark:hover:bg-white/[0.02]'
+                }`}
               >
                 <div className="flex items-center gap-3.5 min-w-0">
                   <Avatar src={rec.peerPhoto} name={rec.peerName} size="md" />
                   <div className="min-w-0">
-                    <p className={`text-sm font-semibold truncate ${isMissed ? 'text-red-500' : 'text-zinc-900 dark:text-white'}`}>
-                      {rec.peerName}
-                    </p>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <p className={`text-sm font-semibold truncate ${isMissed ? 'text-red-500' : 'text-zinc-900 dark:text-white'}`}>
+                        {rec.peerName}
+                      </p>
+                      {isNewMissed && (
+                        <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-red-600 dark:text-red-400">
+                          New
+                        </span>
+                      )}
+                    </div>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-500">
                       <span className="inline-flex items-center gap-1 capitalize">
                         {isMissed ? (
