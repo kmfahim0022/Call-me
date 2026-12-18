@@ -34,11 +34,6 @@ jobs:
       - name: Build production web bundle
         run: npm run build
 
-      - name: Install Capacitor Android runtime
-        run: |
-          npm install --no-save @capacitor/core @capacitor/android
-          npm install --no-save -D @capacitor/cli
-
       - name: Generate and sync Android project
         run: |
           if [ ! -d "android" ]; then
