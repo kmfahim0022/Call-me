@@ -1,0 +1,287 @@
+import React, { useState } from 'react';
+import {
+  AlertCircle,
+  Captions,
+  Home,
+  Loader2,
+  MessageSquare,
+  Phone,
+  Settings,
+  Shield,
+  Users,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { CallProvider, useCall } from './contexts/CallContext';
+import { ChatProvider, useChat } from './contexts/ChatContext';
+import { useOnlineStatus } from './hooks/usePWAInstall';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { CallOverlay } from './components/CallOverlay';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { Avatar } from './components/Avatar';
+import { AuthScreen } from './screens/AuthScreen';
+import { HomeScreen } from './screens/HomeScreen';
+import { ChatsScreen } from './screens/ChatsScreen';
+import { ContactsScreen } from './screens/ContactsScreen';
+import { CallsScreen } from './screens/CallsScreen';
+import { TranscriptScreen } from './screens/TranscriptScreen';
+import { SettingsScreen } from './screens/SettingsScreen';
+import { AdminScreen } from './screens/AdminScreen';
+import { TabId } from './types';
+
+const AppShell: React.FC = () => {
+  const { firebaseUser, authReady, loadingProfile, userAccount, publicProfile, isAdmin } = useAuth();
+  const { callError, clearCallError } = useCall();
+  const { totalUnreadCount } = useChat();
+  const isOnline = useOnlineStatus();
+
+  const [activeTab, setActiveTab] = useState<TabId>('home');
+
+  if (!authReady || loadingProfile) {
+    return (
+      <div className="min-h-screen bg-[#08080A] text-white flex flex-col items-center justify-center gap-4 p-6">
+        <img
+          src="/src/assets/images/afx_call_emblem_1797583268230.jpg"
+          alt="AFX CALL"
+          referrerPolicy="no-referrer"
+          className="w-14 h-14 rounded-2xl object-cover border border-white/10"
+        />
+        <div className="flex items-center gap-2 text-sm text-zinc-400">
+          <Loader2 className="w-4 h-4 animate-spin text-red-500" />
+          <span>Initializing AFX CALL...</span>
+        </div>
+      </div>
+    );
+  }
+
+  const isVerifiedAccount = Boolean(
+    firebaseUser &&
+      userAccount &&
+      (firebaseUser.emailVerified ||
+        firebaseUser.providerData.some((p) => p.providerId === 'google.com'))
+  );
+
+  if (!isVerifiedAccount) {
+    return <AuthScreen />;
+  }
+
+  const primaryTabs: Array<{ id: TabId; label: string; icon: React.ReactNode; badge?: number }> = [
+    { id: 'home', label: 'Home', icon: <Home className="w-5 h-5" /> },
+    { id: 'chats', label: 'Chats', icon: <MessageSquare className="w-5 h-5" />, badge: totalUnreadCount },
+    { id: 'contacts', label: 'Contacts', icon: <Users className="w-5 h-5" /> },
+    { id: 'calls', label: 'Calls', icon: <Phone className="w-5 h-5" /> },
+    { id: 'transcript', label: 'Transcript', icon: <Captions className="w-5 h-5" /> },
+    { id: 'settings', label: 'Settings', icon: <Settings className="w-5 h-5" /> },
+  ];
+
+  const desktopTabs: Array<{ id: TabId; label: string; icon: React.ReactNode; badge?: number }> = isAdmin
+    ? [...primaryTabs, { id: 'admin', label: 'Admin', icon: <Shield className="w-5 h-5" /> }]
+    : primaryTabs;
+
+  return (
+    <div className="min-h-screen bg-[#F6F6F8] dark:bg-[#08080A] text-[#0E0E12] dark:text-[#F4F4F6] flex flex-col md:flex-row">
+      {/* DESKTOP SIDEBAR RAIL */}
+      <aside className="hidden md:flex md:w-64 lg:w-68 shrink-0 flex-col justify-between border-r border-zinc-200 dark:border-white/10 bg-white dark:bg-[#0D0D11] p-4 sticky top-0 h-screen">
+        <div className="space-y-6">
+          {/* Brand Header */}
+          <div className="flex items-center gap-3 px-2 pt-1">
+            <img
+              src="/src/assets/images/afx_call_emblem_1797583268230.jpg"
+              alt="AFX CALL"
+              referrerPolicy="no-referrer"
+              className="w-9 h-9 rounded-xl object-cover border border-black/10 dark:border-white/15 shrink-0"
+            />
+            <div className="min-w-0">
+              <span className="font-display text-base font-extrabold tracking-tight text-zinc-900 dark:text-white block leading-tight">
+                AFX CALL
+              </span>
+              <span className="text-[11px] text-zinc-500 block truncate">
+                Developed by AFX Tech
+              </span>
+            </div>
+          </div>
+
+          {/* Primary Navigation */}
+          <nav className="space-y-1" aria-label="Primary navigation">
+            {desktopTabs.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`w-full min-h-[44px] px-3.5 rounded-xl flex items-center justify-between gap-3 text-sm font-medium transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-red-600 text-white'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/5 hover:text-zinc-900 dark:hover:text-white'
+                  }`}
+                >
+                  <span className="flex items-center gap-3">
+                    {tab.icon}
+                    <span>{tab.label}</span>
+                  </span>
+                  {tab.badge !== undefined && tab.badge > 0 && (
+                    <span
+                      className={`min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-mono font-semibold flex items-center justify-center tabular-nums ${
+                        active ? 'bg-white text-red-600' : 'bg-red-600 text-white'
+                      }`}
+                    >
+                      {tab.badge > 99 ? '99+' : tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Bottom Identity & PWA Install */}
+        <div className="space-y-3 border-t border-zinc-200 dark:border-white/10 pt-4">
+          <PWAInstallButton />
+          <button
+            onClick={() => setActiveTab('settings')}
+            className="w-full p-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-white/5 flex items-center gap-2.5 text-left transition-colors"
+          >
+            <Avatar
+              src={userAccount?.photoURL}
+              name={userAccount?.displayName || 'AFX User'}
+              size="sm"
+              status={publicProfile?.status}
+            />
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-zinc-900 dark:text-white truncate">
+                {userAccount?.displayName}
+              </p>
+              <p className="text-[11px] font-mono text-zinc-500 truncate">{userAccount?.afxId}</p>
+            </div>
+          </button>
+        </div>
+      </aside>
+
+      {/* MOBILE COMPACT TOP BAR (52px) */}
+      <header className="md:hidden sticky top-0 z-30 h-[52px] px-4 bg-white/95 dark:bg-[#0D0D11]/95 backdrop-blur-md border-b border-zinc-200 dark:border-white/10 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <img
+            src="/src/assets/images/afx_call_emblem_1797583268230.jpg"
+            alt="AFX CALL"
+            referrerPolicy="no-referrer"
+            className="w-7 h-7 rounded-lg object-cover border border-white/10 shrink-0"
+          />
+          <span className="font-display text-sm font-extrabold tracking-tight text-zinc-900 dark:text-white whitespace-nowrap">
+            AFX CALL
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {isAdmin && (
+            <button
+              onClick={() => setActiveTab('admin')}
+              className={`min-h-[36px] px-2.5 rounded-lg text-xs font-medium ${
+                activeTab === 'admin'
+                  ? 'bg-red-600 text-white'
+                  : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
+              }`}
+            >
+              Admin
+            </button>
+          )}
+          <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
+            {userAccount?.afxId}
+          </span>
+        </div>
+      </header>
+
+      {/* MAIN CONTENT VIEWPORT */}
+      <main className="flex-1 min-w-0 pb-20 md:pb-6">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-4 md:pt-5">
+          {/* Offline Connectivity Banner */}
+          {!isOnline && (
+            <div className="mb-4 rounded-xl bg-amber-500/15 border border-amber-500/30 px-4 py-2.5 text-xs text-amber-500 flex items-center gap-2">
+              <WifiOff className="w-4 h-4 shrink-0" />
+              <span>
+                Offline Mode — Cached UI active. Outgoing text messages will queue and sync automatically when internet returns.
+              </span>
+            </div>
+          )}
+
+          {/* Call Error Alert */}
+          {callError && (
+            <div className="mb-4 rounded-xl bg-red-600/15 border border-red-500/30 px-4 py-3 text-xs text-red-400 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{callError}</span>
+              </div>
+              <button
+                onClick={clearCallError}
+                className="p-1 text-red-300 hover:text-white shrink-0"
+                aria-label="Dismiss error"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {activeTab === 'home' && <HomeScreen onNavigate={setActiveTab} />}
+          {activeTab === 'chats' && <ChatsScreen />}
+          {activeTab === 'contacts' && <ContactsScreen onNavigate={setActiveTab} />}
+          {activeTab === 'calls' && <CallsScreen onNavigate={setActiveTab} />}
+          {activeTab === 'transcript' && <TranscriptScreen />}
+          {activeTab === 'settings' && <SettingsScreen />}
+          {activeTab === 'admin' && <AdminScreen />}
+        </div>
+      </main>
+
+      {/* MOBILE FIXED 6-TAB BOTTOM BAR (60px + safe area) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#0D0D11]/95 backdrop-blur-md border-t border-zinc-200 dark:border-white/10 pb-safe"
+      >
+        <div className="grid grid-cols-6 h-[58px]">
+          {primaryTabs.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`relative flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                  active
+                    ? 'text-red-600 dark:text-red-500'
+                    : 'text-zinc-500 dark:text-zinc-400'
+                }`}
+              >
+                <span className="relative">
+                  {tab.icon}
+                  {tab.badge !== undefined && tab.badge > 0 && (
+                    <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[9px] font-mono font-bold flex items-center justify-center">
+                      {tab.badge > 9 ? '9+' : tab.badge}
+                    </span>
+                  )}
+                </span>
+                <span className="text-[10px] font-medium tracking-tight truncate max-w-full px-0.5">
+                  {tab.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* GLOBAL FULL-SCREEN & MINIMIZED CALL OVERLAY */}
+      <CallOverlay />
+    </div>
+  );
+};
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AuthProvider>
+        <CallProvider>
+          <ChatProvider>
+            <AppShell />
+          </ChatProvider>
+        </CallProvider>
+      </AuthProvider>
+    </ErrorBoundary>
+  );
+}

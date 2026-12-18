@@ -1,0 +1,325 @@
+{
+  "entities": {
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Publicly discoverable AFX CALL identity without PII (no email or phone).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "afxId": { "type": "string", "maxLength": 16, "pattern": "^AFX-[0-9]{6}$" },
+        "username": { "type": "string", "maxLength": 32, "pattern": "^[a-z0-9_\\.]{3,32}$" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "photoURL": { "type": "string", "maxLength": 1000 },
+        "bio": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["online", "offline", "busy", "dnd"] },
+        "searchable": { "type": "boolean" },
+        "showLastSeen": { "type": "boolean" },
+        "lastSeen": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "afxId", "username", "displayName", "status", "searchable", "showLastSeen", "createdAt", "updatedAt"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private user account document containing PII and personal preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "afxId": { "type": "string", "maxLength": 16, "pattern": "^AFX-[0-9]{6}$" },
+        "username": { "type": "string", "maxLength": 32, "pattern": "^[a-z0-9_\\.]{3,32}$" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "photoURL": { "type": "string", "maxLength": 1000 },
+        "settings": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "afxId", "username", "displayName", "settings", "createdAt", "updatedAt"]
+    },
+    "Contact": {
+      "title": "Contact",
+      "description": "User's saved contact entry.",
+      "type": "object",
+      "properties": {
+        "contactUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "afxId": { "type": "string", "maxLength": 16, "pattern": "^AFX-[0-9]{6}$" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "username": { "type": "string", "maxLength": 32 },
+        "photoURL": { "type": "string", "maxLength": 1000 },
+        "isFavorite": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["contactUid", "afxId", "displayName", "username", "isFavorite", "createdAt", "updatedAt"]
+    },
+    "BlockedUser": {
+      "title": "BlockedUser",
+      "description": "User blocked from calling or messaging the owner.",
+      "type": "object",
+      "properties": {
+        "blockedUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "afxId": { "type": "string", "maxLength": 16, "pattern": "^AFX-[0-9]{6}$" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "reason": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["blockedUid", "afxId", "displayName", "createdAt"]
+    },
+    "CallRecord": {
+      "title": "CallRecord",
+      "description": "Owner-private call history record.",
+      "type": "object",
+      "properties": {
+        "callId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "peerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "peerName": { "type": "string", "maxLength": 80 },
+        "peerAfxId": { "type": "string", "maxLength": 16, "pattern": "^AFX-[0-9]{6}$" },
+        "peerPhoto": { "type": "string", "maxLength": 1000 },
+        "direction": { "type": "string", "enum": ["incoming", "outgoing"] },
+        "status": { "type": "string", "enum": ["completed", "missed", "rejected", "failed", "cancelled", "busy"] },
+        "durationSec": { "type": "number" },
+        "quality": { "type": "string", "enum": ["excellent", "good", "weak", "unavailable"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callId", "peerUid", "peerName", "peerAfxId", "direction", "status", "durationSec", "createdAt"]
+    },
+    "Transcript": {
+      "title": "Transcript",
+      "description": "Owner-private saved live call or session transcript.",
+      "type": "object",
+      "properties": {
+        "transcriptId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "callId": { "type": "string", "maxLength": 128 },
+        "peerName": { "type": "string", "maxLength": 80 },
+        "peerAfxId": { "type": "string", "maxLength": 16 },
+        "language": { "type": "string", "enum": ["auto", "en", "bn"] },
+        "contentText": { "type": "string", "maxLength": 80000 },
+        "entryCount": { "type": "number" },
+        "durationSec": { "type": "number" },
+        "consentVerified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["transcriptId", "peerName", "language", "contentText", "entryCount", "durationSec", "consentVerified", "createdAt", "updatedAt"]
+    },
+    "CallSession": {
+      "title": "CallSession",
+      "description": "Real-time WebRTC signaling session between two authenticated participants.",
+      "type": "object",
+      "properties": {
+        "callId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "callerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "callerName": { "type": "string", "maxLength": 80 },
+        "callerAfxId": { "type": "string", "maxLength": 16, "pattern": "^AFX-[0-9]{6}$" },
+        "callerPhoto": { "type": "string", "maxLength": 1000 },
+        "calleeId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "calleeName": { "type": "string", "maxLength": 80 },
+        "calleeAfxId": { "type": "string", "maxLength": 16, "pattern": "^AFX-[0-9]{6}$" },
+        "calleePhoto": { "type": "string", "maxLength": 1000 },
+        "status": {
+          "type": "string",
+          "enum": ["calling", "ringing", "connecting", "connected", "reconnecting", "busy", "rejected", "missed", "ended", "failed"]
+        },
+        "offer": { "type": "object" },
+        "answer": { "type": "object" },
+        "transcriptConsentCaller": { "type": "boolean" },
+        "transcriptConsentCallee": { "type": "boolean" },
+        "transcriptActive": { "type": "boolean" },
+        "conversationId": { "type": "string", "maxLength": 260 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callId", "callerId", "callerName", "callerAfxId", "calleeId", "calleeName", "calleeAfxId", "status", "transcriptConsentCaller", "transcriptConsentCallee", "transcriptActive", "createdAt", "updatedAt"]
+    },
+    "IceCandidate": {
+      "title": "IceCandidate",
+      "description": "WebRTC ICE candidate for a signaling session.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "candidate": { "type": "string", "maxLength": 2000 },
+        "sdpMid": { "type": "string", "maxLength": 128 },
+        "sdpMLineIndex": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "candidate", "createdAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "One-to-one private messaging room between two participants.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string", "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantA": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantB": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantIds": { "type": "array" },
+        "participantMeta": { "type": "object" },
+        "lastMessageText": { "type": "string", "maxLength": 300 },
+        "lastMessageType": { "type": "string", "maxLength": 32 },
+        "lastMessageSenderId": { "type": "string", "maxLength": 128 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "unreadCountA": { "type": "number" },
+        "unreadCountB": { "type": "number" },
+        "typingA": { "type": "boolean" },
+        "typingB": { "type": "boolean" },
+        "pinnedByA": { "type": "boolean" },
+        "pinnedByB": { "type": "boolean" },
+        "archivedByA": { "type": "boolean" },
+        "archivedByB": { "type": "boolean" },
+        "mutedByA": { "type": "boolean" },
+        "mutedByB": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "participantA", "participantB", "participantIds", "participantMeta", "unreadCountA", "unreadCountB", "typingA", "typingB", "pinnedByA", "pinnedByB", "archivedByA", "archivedByB", "mutedByA", "mutedByB", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Encrypted-in-transit private message inside a conversation.",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "messageType": {
+          "type": "string",
+          "enum": ["text", "emoji", "image", "video", "audio", "voice", "document", "contact", "profile", "call_event"]
+        },
+        "content": { "type": "string", "maxLength": 4000 },
+        "mediaUrl": { "type": "string", "maxLength": 2000 },
+        "mediaName": { "type": "string", "maxLength": 255 },
+        "mediaSize": { "type": "number" },
+        "mediaDurationSec": { "type": "number" },
+        "sharedProfile": { "type": "object" },
+        "callEvent": { "type": "object" },
+        "replyTo": { "type": "object" },
+        "reactions": { "type": "object" },
+        "deliveryStatus": { "type": "string", "enum": ["sent", "delivered", "read"] },
+        "isEdited": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "forwardedFrom": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "editedAt": { "type": "string", "format": "date-time" },
+        "readAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messageId", "senderId", "messageType", "content", "deliveryStatus", "isEdited", "isDeleted", "createdAt"]
+    },
+    "AbuseReport": {
+      "title": "AbuseReport",
+      "description": "User abuse or spam report reviewed by platform administrators.",
+      "type": "object",
+      "properties": {
+        "reportId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reportedUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reportedAfxId": { "type": "string", "maxLength": 16 },
+        "category": { "type": "string", "enum": ["spam", "harassment", "impersonation", "other"] },
+        "reason": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["open", "reviewed", "resolved", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reportId", "reporterId", "reportedUid", "category", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "ServiceConfig": {
+      "title": "ServiceConfig",
+      "description": "Global platform configuration managed by administrators.",
+      "type": "object",
+      "properties": {
+        "maintenanceMode": { "type": "boolean" },
+        "allowNewRegistrations": { "type": "boolean" },
+        "maxUploadMb": { "type": "number" },
+        "announcement": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["maintenanceMode", "allowNewRegistrations", "maxUploadMb", "updatedAt", "updatedBy"]
+    },
+    "TelemetryEvent": {
+      "title": "TelemetryEvent",
+      "description": "Anonymized aggregate call/connection reliability metric (no audio or private content).",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventType": { "type": "string", "enum": ["call_connected", "call_failed", "reconnect_success"] },
+        "networkType": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "eventType", "networkType", "createdAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Trusted administrator membership record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Discoverable AFX ID profiles (no PII)."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private user account and preferences."
+    },
+    "/users/{userId}/contacts/{contactUid}": {
+      "schema": { "$ref": "#/entities/Contact" },
+      "description": "User's private saved contacts."
+    },
+    "/users/{userId}/blocked/{blockedUid}": {
+      "schema": { "$ref": "#/entities/BlockedUser" },
+      "description": "User's blocked accounts list."
+    },
+    "/users/{userId}/callHistory/{recordId}": {
+      "schema": { "$ref": "#/entities/CallRecord" },
+      "description": "User's private call history."
+    },
+    "/users/{userId}/transcripts/{transcriptId}": {
+      "schema": { "$ref": "#/entities/Transcript" },
+      "description": "User's private saved transcripts (inaccessible to admins)."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallSession" },
+      "description": "Active WebRTC signaling session between caller and callee."
+    },
+    "/calls/{callId}/callerCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidate" },
+      "description": "Caller ICE candidates."
+    },
+    "/calls/{callId}/calleeCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidate" },
+      "description": "Callee ICE candidates."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Private 1-to-1 conversation room."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Private chat messages (inaccessible to admins)."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/AbuseReport" },
+      "description": "User-submitted abuse and spam reports."
+    },
+    "/serviceConfig/{configId}": {
+      "schema": { "$ref": "#/entities/ServiceConfig" },
+      "description": "Admin-controlled global service configuration."
+    },
+    "/telemetryEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/TelemetryEvent" },
+      "description": "Anonymized connection reliability telemetry for admin monitoring."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Trusted administrator registry."
+    }
+  }
+}

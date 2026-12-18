@@ -1,0 +1,6 @@
+{
+  "name": "AFX CALL",
+  "description": "Professional Real-Time Internet Voice Calling, Live Speech Transcription, and Instant Messaging Platform by AFX Tech.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
